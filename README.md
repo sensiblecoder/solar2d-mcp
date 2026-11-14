@@ -209,6 +209,10 @@ These integrations are in progress and their tool surface may change:
     `background: transparent` for sprites (see below). OpenAI only: `quality` (`low` for drafts). BFL only: `seed`.
   - `edit_art` - Rework existing images or draw new art that matches them: pass reference images
     (sprites, a simulator screenshot). OpenAI only: a `mask` to redraw one region.
+  - **Which model for which job:** see [docs/art-model-guide.md](docs/art-model-guide.md)
+    (also served as the `solar2d://art-model-guide` resource). In short: gpt-image for outpainting,
+    whole objects and anything with lettering; FLUX.3 when a sprite must be redrawn exactly in place
+    (fragments without their context, contact sheets gpt has already recomposed).
   - Files are saved full-size to `save_to` (e.g. `<project>/images/hero.png`) or
     `~/Pictures/solar2d-mcp/<project>/art/`; the tool returns a downscaled preview.
   - OpenAI: default `gpt-image-2.5-sunburst` (`gpt-image-2` is deprecated). GPT Image models need

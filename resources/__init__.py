@@ -4,16 +4,18 @@ Solar2D MCP Resources - Resource definitions and reader.
 
 from mcp.types import Resource
 
-from resources import info
+from resources import art_guide, info
 
 # Collect all resources
 RESOURCES: list[Resource] = [
     info.RESOURCE,
+    art_guide.RESOURCE,
 ]
 
 # Map resource URIs to readers
 _READERS = {
     "solar2d://info": info.read,
+    "solar2d://art-model-guide": art_guide.read,
 }
 
 

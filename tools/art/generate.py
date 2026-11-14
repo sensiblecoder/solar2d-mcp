@@ -127,7 +127,11 @@ EDIT_TOOL = Tool(
         "Edit existing images, or make new art that matches them, with OpenAI GPT Image or Black Forest Labs FLUX "
         "models. Pass one or more reference images (existing sprites, a simulator screenshot, concept art) and a "
         "prompt such as 'same character, attack pose' or 'remove the background'. openai only: with mask (a PNG whose "
-        "transparent area marks what to change), only that region of the first image is redrawn."
+        "transparent area marks what to change), only that region of the first image is redrawn. Model choice: "
+        "gpt-image (default) for outpainting and scene extension, re-rendering whole objects and anything with "
+        "lettering; provider=bfl model=flux-3-image when a sprite must be redrawn exactly in place (fragments without "
+        "their context such as arrows, gems or overlays, or a contact sheet gpt has already moved things on). "
+        "Read the solar2d://art-model-guide resource for the full guide."
     ),
     inputSchema={
         "type": "object",
