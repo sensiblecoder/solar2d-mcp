@@ -168,6 +168,26 @@ def _get_info_file(project_name: str) -> str:
     return os.path.join(tempfile.gettempdir(), f"solar2d_display_{project_name}.json")
 
 
+async def _write_control(control_file: str, command: str):
+    """Hand a command to the game and wait until it has consumed it.
+
+    The game polls the control file every 100 ms and deletes it on read, so
+    two commands written back to back would lose the first. Wait for the
+    previous one to be consumed before writing, then for this one to go."""
+    import asyncio
+    for _ in range(30):
+        if not os.path.exists(control_file):
+            break
+        await asyncio.sleep(0.05)
+    with open(control_file, 'w') as f:
+        f.write(command)
+    for _ in range(40):
+        await asyncio.sleep(0.05)
+        if not os.path.exists(control_file):
+            return True
+    return False
+
+
 async def handle_simulate_tap(arguments: dict) -> list[TextContent]:
     """Handle simulate_tap tool call."""
     project_path = arguments.get("project_path")
@@ -214,8 +234,7 @@ async def handle_simulate_tap(arguments: dict) -> list[TextContent]:
 
     # Write tap command to control file
     command = f"tap,{x},{y}"
-    with open(control_file, 'w') as f:
-        f.write(command)
+    await _write_control(control_file, command)
 
     return [TextContent(
         type="text",
@@ -268,8 +287,7 @@ async def handle_find_object(arguments: dict) -> list[TextContent]:
 
     # Write find command to control file
     command = f"find,{x1},{y1},{x2},{y2},{label}"
-    with open(control_file, 'w') as f:
-        f.write(command)
+    await _write_control(control_file, command)
 
     label_msg = f" label=\"{label}\"" if label else ""
     return [TextContent(
@@ -336,8 +354,7 @@ async def handle_simulate_drag(arguments: dict) -> list[TextContent]:
 
     # Write drag command to control file
     command = f"drag,{x1},{y1},{x2},{y2},{int(duration)}"
-    with open(control_file, 'w') as f:
-        f.write(command)
+    await _write_control(control_file, command)
 
     return [TextContent(
         type="text",

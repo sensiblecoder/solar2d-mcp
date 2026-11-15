@@ -153,7 +153,24 @@ Assistant: [calls configure_solar2d(confirm=true)]
   - Optionally seed `math.random` for deterministic replay
   - Supports scripted scenarios with a `steps` array that runs a
     pass/fail test (actions: `wait_for`, `verify`, `wait`, `tap`, `drag`,
-    `play_card`, `tap_stat`, `tap_choice`)
+    `play_card`, `tap_stat`, `tap_choice`, `dev`)
+  - `play_card`, `tap_stat` and `tap_choice` wait for the game to accept
+    input, aim at the live bounds from the state (so they work at any window
+    size) and confirm their effect before returning
+  - Journal shortcuts: `story` takes a category or an exact story name,
+    `page` jumps to a named page, `choose` picks a list of option indices in
+    turn (turning text pages and dismissing reveals in between), `tutorials`
+    overrides the tip setting for the run
+  - `dev` step / `{"cmd":"dev","key":...}` command: `relayout`, `reload`
+    (hot-reload changed Lua and rebuild the active scene) and `overlay`
+    (cycle the layout box overlay); `{"cmd":"eval","code":"return ..."}`
+    prints a Lua expression to the log
+  - The state export carries `ui.touch_enabled`, `ui.tutorial`, `ui.dragging`,
+    `journal.{story,page,choices,turning,sketch_visible}` and `last_error`
+    (unhandled Lua errors, which the simulator otherwise shows only in a dialog)
+  - Touch commands are acknowledged: a tap or drag returns once the game has
+    consumed it, so back-to-back steps no longer overwrite each other
+  - Note: a `random_seed` restarts the simulator (and wipes its saves)
 - `list_scenarios` - List saved scenario files from the project's `scenarios/` folder
 
 #### SolarScope Tests

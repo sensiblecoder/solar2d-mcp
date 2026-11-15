@@ -65,9 +65,18 @@ RUN_SCENARIO_TOOL = Tool(
                 "description": "Scene to launch: 'Combat', 'Journal', 'Menu', 'Load', 'TrophyV2', 'HighScoreV2', etc. "
                                "If omitted, inferred from other fields (enemy_deck -> Combat, story -> Journal)."
             },
+            "page": {
+                "type": "string",
+                "description": "Journal only: jump straight to this named page of the story (page keys from the story's pages table)."
+            },
+            "choose": {
+                "type": "array",
+                "items": {"type": "number"},
+                "description": "Journal only: 1-based option indices to pick in turn after the story/page is up, as the player would (about 4.5 s apart; choose_delay overrides)."
+            },
             "story": {
                 "type": "string",
-                "description": "Story to open in Journal scene (e.g. 'Argoria Map', 'Player Inventory')"
+                "description": "Story to open in Journal scene: a category ('event', 'Shop', 'Argoria Map', 'Player Inventory') or an exact story name ('bad_deal')"
             },
             "enemy_deck": {
                 "type": "string",
@@ -89,6 +98,10 @@ RUN_SCENARIO_TOOL = Tool(
                 "type": "string",
                 "description": "Animation speed: slow, normal, fast, very_fast, instant",
                 "default": "very_fast"
+            },
+            "tutorials": {
+                "type": "boolean",
+                "description": "Override the profile's tutorial setting for this run (false silences all tip overlays)."
             },
             "random_seed": {
                 "type": "number",
@@ -345,6 +358,13 @@ async def handle_run_scenario(arguments: dict) -> list[TextContent]:
 
         await asyncio.sleep(0.8)  # Give the kill time to take effect
 
+        # The old process's state file would otherwise satisfy wait_for
+        # (and feed play_card a hand) before the new process writes anything.
+        try:
+            os.remove(_get_state_output_file(project_name))
+        except OSError:
+            pass
+
         # Write scenario file BEFORE launching simulator
         with open(control_file, 'w') as f:
             json.dump(setup, f)
@@ -372,8 +392,11 @@ async def handle_run_scenario(arguments: dict) -> list[TextContent]:
         await asyncio.sleep(0.1)
         s = _read_state(project_name)
         if s:
-            current_scene = s.get("scene")
-            if expected_scene is None or current_scene == expected_scene:
+            current_scene = s.get("scene") or ""
+            # scene names in the state are entity names ("JournalScene"),
+            # scenario names are the registry keys ("Journal")
+            if expected_scene is None or current_scene == expected_scene \
+                    or current_scene.startswith(expected_scene):
                 setup_state = s
                 break
 
@@ -542,6 +565,20 @@ async def _action_drag(args, project_name, project_path):
     return {"ok": True, "drag_result": result[0].text if result else ""}
 
 
+async def _wait_input(project_name, extra=None, timeout=10.0):
+    """Wait until the game accepts input (no touch gate, no tutorial up) and
+    `extra(state)` (if given) is true. Returns the last state."""
+    elapsed, state = 0.0, _read_state(project_name)
+    while elapsed < timeout:
+        state = _read_state(project_name)
+        if state and _get_path(state, "ui.touch_enabled") and not _get_path(state, "ui.tutorial") \
+                and (extra is None or extra(state)):
+            return state
+        await asyncio.sleep(0.2)
+        elapsed += 0.2
+    return state
+
+
 async def _action_play_card(args, project_name, project_path):
     """Drag a card from hand to a play zone.
 
@@ -550,10 +587,20 @@ async def _action_play_card(args, project_name, project_path):
       side: "left" or "right"
     """
     from tools import touch
-    state = _read_state(project_name)
-    cards = _get_path(state, "combat.hand.cards") or []
     index = args.get("index", 1)
     side = args.get("side", "left")
+    # the hand is dealt a card at a time; give it a moment to fill
+    cards = []
+    for _ in range(40):
+        state = _read_state(project_name)
+        cards = _get_path(state, "combat.hand.cards") or []
+        ready = (len(cards) >= index and _get_path(state, "combat.allowed_play")
+                 and _get_path(state, "ui.touch_enabled")
+                 and not _get_path(state, "ui.tutorial"))
+        if ready:
+            break
+        await asyncio.sleep(0.25)
+    await asyncio.sleep(0.5)   # let the hand's slide-up animation settle
 
     if index < 1 or index > len(cards):
         return {
@@ -580,12 +627,17 @@ async def _action_play_card(args, project_name, project_path):
         start_left, start_right = 17, 17
         start_top, start_bottom = 88, 88
 
-    # Play zone target center
-    if side == "left":
-        end_x = 20
+    # Play zone target: the stat button on that side (its bounds follow the
+    # window, so this works on a wide desktop window as well as a phone).
+    positions = _get_path(state, "combat.positions") or {}
+    zone = positions.get("stat_left" if side == "left" else "stat_right")
+    if zone:
+        end_x = (zone["left_pct"] + zone["right_pct"]) / 2
+        end_y = zone["top_pct"] - 8   # just above the button, well inside the play area
     else:
-        end_x = 80
-    end_y = 30
+        end_x = 20 if side == "left" else 80
+        end_y = 30
+    before = len(cards)
 
     drag_args = {
         "project_path": project_path,
@@ -600,7 +652,17 @@ async def _action_play_card(args, project_name, project_path):
         "duration": 500,
     }
     await touch.handle_simulate_drag(drag_args)
-    return {"ok": True, "card": card.get("name"), "side": side, "bounds": bounds}
+    # confirm the card left the hand; one retry covers a drop that fell short
+    for attempt in range(2):
+        for _ in range(12):
+            await asyncio.sleep(0.2)
+            now = _get_path(_read_state(project_name), "combat.hand.cards") or []
+            if len(now) < before:
+                return {"ok": True, "card": card.get("name"), "side": side, "bounds": bounds, "attempts": attempt + 1}
+        if attempt == 0:
+            await touch.handle_simulate_drag(drag_args)
+    return {"ok": False, "reason": "card did not leave the hand after the drag",
+            "card": card.get("name"), "drag": drag_args}
 
 
 async def _action_tap_stat(args, project_name, project_path):
@@ -608,7 +670,7 @@ async def _action_tap_stat(args, project_name, project_path):
     from tools import touch
     side = args if isinstance(args, str) else args.get("side", "left")
 
-    state = _read_state(project_name)
+    state = await _wait_input(project_name, lambda st: _get_path(st, "ui.choose_stat_visible"))
     positions = _get_path(state, "combat.positions") or {}
     key = "stat_left" if side == "left" else "stat_right"
     bounds = positions.get(key)
@@ -643,8 +705,10 @@ async def _action_tap_choice(args, project_name, project_path):
     tap_args = None
 
     if choice_type == "tarot":
-        # Use bounds from state
-        state = _read_state(project_name)
+        # the choice bars fade in after the tarot reveal; wait until they are
+        # up and input is open
+        state = await _wait_input(project_name, lambda st: _get_path(st, "combat.tarot_choice_visible"))
+        await asyncio.sleep(0.4)
         positions = _get_path(state, "combat.positions") or {}
         key = f"tarot_choice_{index}"
         bounds = positions.get(key)
@@ -667,6 +731,17 @@ async def _action_tap_choice(args, project_name, project_path):
 
     tap_args["project_path"] = project_path
     await touch.handle_simulate_tap(tap_args)
+    if choice_type == "tarot":
+        # confirm the bars went away; one retry for a tap that landed early
+        for attempt in range(2):
+            for _ in range(20):   # the bars fade out over ~2 s
+                await asyncio.sleep(0.2)
+                if not _get_path(_read_state(project_name), "combat.tarot_choice_visible"):
+                    return {"ok": True, "index": index, "type": choice_type, "attempts": attempt + 1}
+            if attempt == 0:
+                await _wait_input(project_name)
+                await touch.handle_simulate_tap(tap_args)
+        return {"ok": False, "reason": "tarot choice bars still showing after the tap", "tap": tap_args}
     return {"ok": True, "index": index, "type": choice_type}
 
 
@@ -721,6 +796,15 @@ async def _action_set_next_dice_roll(args, project_name):
 
 
 # Action dispatch table: action name -> (handler, needs_project_path)
+async def _action_dev(args, project_name):
+    """Send a dev key to the running game: relayout, reload (hot-reload changed
+    Lua + rebuild the active scene), overlay (cycle the layout box overlay)."""
+    key = args if isinstance(args, str) else args.get("key", "relayout")
+    await _send_command(project_name, {"cmd": "dev", "key": key})
+    await asyncio.sleep(0.4)
+    return {"ok": True, "key": key}
+
+
 _ACTIONS = {
     "wait_for": (_action_wait_for, False),
     "verify": (_action_verify, False),
@@ -733,6 +817,7 @@ _ACTIONS = {
     "set_next_enemy_card": (_action_set_next_enemy_card, False),
     "set_next_player_cards": (_action_set_next_player_cards, False),
     "set_next_dice_roll": (_action_set_next_dice_roll, False),
+    "dev": (_action_dev, False),
 }
 
 
