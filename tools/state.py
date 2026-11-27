@@ -328,10 +328,9 @@ async def handle_run_scenario(arguments: dict) -> list[TextContent]:
     # so the seed is applied at startup (Phase 1 in _mcp_state.lua)
     if setup.get("random_seed") is not None:
         import signal
-        import subprocess
 
         from tools import run_project
-        from utils import running_projects
+        from utils import kill_project_simulators, running_projects
 
         main_lua_path = find_main_lua(project_path)
         project_dir = str(Path(main_lua_path).parent)
@@ -345,16 +344,9 @@ async def handle_run_scenario(arguments: dict) -> list[TextContent]:
                 pass
             del running_projects[project_dir]
 
-        # Also kill any externally-running Corona Simulator processes
-        # (in case the MCP server was restarted while the sim was running)
-        try:
-            subprocess.run(
-                ["pkill", "-f", "Corona Simulator"],
-                capture_output=True,
-                timeout=5
-            )
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            pass
+        # Also kill an untracked simulator running this project (in case the
+        # MCP server was restarted while it ran); other projects' are left alone
+        kill_project_simulators(main_lua_path)
 
         await asyncio.sleep(0.8)  # Give the kill time to take effect
 
